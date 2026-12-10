@@ -1,0 +1,39 @@
+name: mirror-latest
+# Copies the APK published on the official site into a GitHub release, plus a fixed-name copy:
+# https://github.com/mxghxx/MICHO-CAR-Download/releases/latest/download/MICHO-CAR.apk
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: mirror
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror the site's current APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          site=https://micho-car-2.pages.dev
+          path=$(curl -fsSL "$site/download/" | grep -oE '/downloads/MICHO-CAR-2-[0-9.]+-b[0-9]+-SIGNED\.apk' | sort -V | tail -1)
+          [ -n "$path" ] || { echo "no APK link on the download page"; exit 1; }
+          file=${path##*/}
+          ver=$(echo "$file" | sed -E 's/^MICHO-CAR-2-([0-9.]+)-(b[0-9]+)-SIGNED\.apk$/\1-\2/')
+          tag="v$ver"
+          if gh api "repos/$REPO/releases/tags/$tag" >/dev/null 2>&1; then echo "$tag already mirrored"; exit 0; fi
+          curl -fsSL "$site$path" -o "$file"
+          # basic APK sanity: zip with AndroidManifest.xml
+          unzip -l "$file" | grep -q AndroidManifest.xml || { echo "not an APK"; exit 1; }
+          cp "$file" MICHO-CAR.apk
+          sum=$(sha256sum "$file" | cut -d' ' -f1)
+          printf '%s  %s\n%s  MICHO-CAR.apk\n' "$sum" "$file" "$sum" > SHA256SUMS.txt
+          cat > notes.md <<NOTES
+          ميشو كار ${ver} — النسخة نفسها المنشورة في الموقع الرسمي ${site}/download/
+
+          SHA-256: \`${sum}\`
+          NOTES
+          gh release create "$tag" "$file" MICHO-CAR.apk SHA256SUMS.txt -R "$REPO" --title "ميشو كار ${ver}" --notes-file notes.md --latest
